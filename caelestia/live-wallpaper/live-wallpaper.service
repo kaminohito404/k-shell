@@ -1,0 +1,33 @@
+[Unit]
+Description=Caelestia Live Wallpaper Daemon
+PartOf=graphical-session.target
+After=graphical-session.target wayland-server.service
+Wants=wayland-server.service
+
+[Service]
+Type=simple
+ExecStart=/home/kaminohito/.config/caelestia/live-wallpaper/live-wallpaper-daemon.py
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONPATH=/usr/lib/python3.14/site-packages
+Environment=WAYLAND_DISPLAY=%w
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/caelestia/live-wallpaper %h/Pictures/LiveWallpapers %h/.cache/caelestia
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=graphical-session.target

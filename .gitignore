@@ -1,0 +1,84 @@
+# Browser profiles and caches
+zen/zen/*/storage/
+zen/zen/*/cache/
+zen/zen/*/morgue/
+zen/zen/*/*.sqlite
+zen/zen/*/*.sqlite-wal
+zen/zen/*/*.jsonlz4
+zen/zen/*/times.json
+zen/zen/*/webappsstore.sqlite*
+zen/zen/*/xulstore.json
+zen/zen/*/zen-*.json*
+
+# VS Code / VSCodium - exclude user data, keep config templates
+vscode/Code*/User/workspaceStorage/
+vscode/Code*/User/History/
+vscode/Code*/User/globalStorage/
+vscode/Code*/User/logs/
+vscode/Code*/User/*.log
+vscode/VSCodium*/User/workspaceStorage/
+vscode/VSCodium*/User/History/
+vscode/VSCodium*/User/globalStorage/
+vscode/VSCodium*/User/logs/
+vscode/VSCodium*/User/*.log
+
+# Discord cache
+discord/Cache/
+discord/GPUCache/
+discord/Code Cache/
+discord/*/Cache/
+discord/*/GPUCache/
+discord/*/Code Cache/
+
+# Todoist cache
+todoist/*/Cache/
+todoist/*/GPUCache/
+
+# Firefox profiles (keep userChrome.css template, exclude profile data)
+firefox/*.default*/storage/
+firefox/*.default*/cache/
+firefox/*.default*/*.sqlite
+firefox/*.default*/*.sqlite-wal
+
+# Opencode
+.opencode/
+opencode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+*swo
+*~
+
+# Logs
+*.log
+logs/
+
+# Node modules (if any)
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Build artifacts
+build/
+dist/
+*.o
+*.so
+
+# Large media files (keep wallpapers, exclude huge videos)
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.7z
+*.zip
+*.tar.gz

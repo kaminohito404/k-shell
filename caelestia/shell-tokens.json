@@ -1,0 +1,10 @@
+{
+    "sizes": {
+        "bar": {
+            "innerWidth": 27
+        },
+        "sidebar": {
+            "width": 360
+        }
+    }
+}

@@ -1,0 +1,5 @@
+{
+    "wallpaper": {
+        "postHook": "/home/kaminohito/.local/bin/caelestia-match-scheme"
+    }
+}

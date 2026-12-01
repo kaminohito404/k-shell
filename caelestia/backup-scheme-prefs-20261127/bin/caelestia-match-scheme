@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Auto-apply the exact matching dark shade theme when the wallpaper changes.
+
+Hook for Caelestia's wallpaper.postHook. Uses the wallpaper's dominant hue to
+find the nearest of 30 colour shades, then picks the vivid/deep/soft variant
+based on how saturated the wallpaper is. Grayscale -> blackrock.
+"""
+import colorsys
+import hashlib
+import json
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+# One colour name every 12 degrees -> full 360 degree wheel.
+HUES = [
+    (0, "Red"), (12, "Scarlet"), (24, "Coral"), (36, "Orange"),
+    (48, "Amber"), (60, "Gold"), (72, "Yellow"), (84, "Lime"),
+    (96, "Chartreuse"), (108, "Green"), (120, "Emerald"), (132, "Jade"),
+    (144, "Mint"), (156, "Teal"), (168, "Aquamarine"), (180, "Cyan"),
+    (192, "Turquoise"), (204, "Azure"), (216, "Sky"), (228, "Blue"),
+    (240, "Cobalt"), (252, "Indigo"), (264, "Violet"), (276, "Purple"),
+    (288, "Magenta"), (300, "Orchid"), (312, "Fuchsia"), (324, "Pink"),
+    (336, "Rose"), (348, "Crimson"),
+]
+VARIANTS = ["code", "mine", "rock"]
+ALL = [f"{color}{v}" for _, color in HUES for v in VARIANTS]
+LOG = Path.home() / ".local/state/caelestia/scheme-match.log"
+LAST = Path.home() / ".local/state/caelestia/last-matched-scheme.txt"
+USER_SCHEMES = Path.home() / ".local/share/caelestia/schemes"
+SYSTEM_SCHEMES = Path("/usr/lib/python3.14/site-packages/caelestia/data/schemes")
+WALL_MAP = Path.home() / ".local/state/caelestia/wallpaper-scheme-map.json"
+OVERRIDES = Path.home() / ".local/state/caelestia/wallpaper-scheme-overrides.json"
+PREVIEW_MAP = Path.home() / ".local/state/caelestia/preview-map.json"
+CURRENT_WALL = Path.home() / ".local/state/caelestia/wallpaper/path.txt"
+
+
+def load_json(path: Path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, separators=(",", ":")))
+    tmp.replace(path)
+
+
+def theme_exists(name: str) -> bool:
+    return (USER_SCHEMES / name / "default/dark.txt").is_file() or (
+        SYSTEM_SCHEMES / name / "default/dark.txt"
+    ).is_file()
+
+
+def scheme_colours(name: str) -> dict[str, str] | None:
+    folder = USER_SCHEMES / name
+    if not folder.is_dir():
+        folder = SYSTEM_SCHEMES / name
+    colours_file = folder / "default/dark.txt"
+    if not colours_file.is_file():
+        return None
+
+    colours = {}
+    for line in colours_file.read_text().splitlines():
+        if line.strip():
+            key, value = line.split()
+            colours[key] = value.removeprefix("#")
+    return colours
+
+
+def entry_for(path: str, scheme: str) -> dict | None:
+    colours = scheme_colours(scheme)
+    if colours is None:
+        return None
+    return {
+        "name": scheme,
+        "flavour": "default",
+        "mode": "dark",
+        "variant": "monochrome",
+        "colours": colours,
+    }
+
+
+def cached_entry(path: str) -> dict | None:
+    entry = load_json(PREVIEW_MAP, {}).get(str(Path(path).resolve()))
+    if isinstance(entry, dict) and theme_exists(entry.get("name", "")):
+        return entry
+    return None
+
+
+def known_scheme(path: str) -> str | None:
+    """Manual binding, then per-wallpaper map, then the preview/result cache."""
+    p = str(Path(path).resolve())
+    for store in (OVERRIDES, WALL_MAP):
+        name = load_json(store, {}).get(p)
+        if name and theme_exists(name):
+            return name
+    entry = cached_entry(p)
+    return entry["name"] if entry else None
+
+
+def match_scheme(wall_path: str, metrics=None) -> str:
+    """Manual binding first, then per-wallpaper scheme, then nearest hue shade."""
+    p = str(Path(wall_path).resolve())
+    if name := known_scheme(p):
+        return name
+
+    hue, coherence, mean_sat = metrics if metrics is not None else dominant_hue(Path(wall_path))
+    if mean_sat < 0.10:
+        name = "blackrock"
+    elif hue is None or coherence < 0.25:
+        seed = int.from_bytes(hashlib.sha256(p.encode()).digest()[:8], "big")
+        pool = [f"H{d:03d}{v}" for d in range(0, 360, 3) for v in VARIANTS]
+        name = pool[seed % len(pool)]
+    else:
+        deg = int(round(hue)) % 360
+        variant = "code" if mean_sat >= 0.45 else "mine" if mean_sat >= 0.28 else "rock"
+        name = f"H{deg:03d}{variant}"
+        if not theme_exists(name):
+            name = pick(hue, coherence, mean_sat, wall_path, "")
+
+    # Cache the result so previews and future switches don't re-decode the image.
+    entry = entry_for(p, name)
+    if entry:
+        cache = load_json(PREVIEW_MAP, {})
+        cache[p] = entry
+        save_json(PREVIEW_MAP, cache)
+    return name
+
+
+def dominant_hue(path: Path) -> tuple[float | None, float, float]:
+    """Return (hue in degrees, hue coherence, mean saturation)."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        img = img.convert("RGB")
+        img.thumbnail((48, 48))
+        pixels = list(img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata())
+
+    x = y = total = sat_sum = 0.0
+    for r, g, b in pixels:
+        h, light, sat = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        sat_sum += sat
+        weight = sat * (0.35 + 0.65 * light)
+        if weight < 0.02:
+            continue
+        angle = h * 2 * math.pi
+        x += weight * math.cos(angle)
+        y += weight * math.sin(angle)
+        total += weight
+
+    mean_sat = sat_sum / len(pixels) if pixels else 0.0
+    if total <= 0:
+        return None, 0.0, mean_sat
+    return math.degrees(math.atan2(y, x)) % 360, math.hypot(x, y) / total, mean_sat
+
+
+def nearest_shade(hue: float) -> str:
+    def distance(entry):
+        d = abs(hue - entry[0]) % 360
+        return min(d, 360 - d)
+    return min(HUES, key=distance)[1]
+
+
+def pick(hue, coherence, mean_sat, wall_path, last):
+    if mean_sat < 0.12:
+        return "blackrock"
+    seed = int.from_bytes(hashlib.sha256(wall_path.encode()).digest()[:8], "big")
+
+    if hue is None or coherence < 0.25:
+        pool = ALL  # multi-coloured wallpaper: deterministic variety
+        chosen = pool[seed % len(pool)]
+    else:
+        color = nearest_shade(hue)
+        variant = "code" if mean_sat >= 0.35 else "mine" if mean_sat >= 0.20 else "rock"
+        pool = [f"{color}{v}" for v in VARIANTS]
+        chosen = f"{color}{variant}"
+    # Guarantee a visible change on every wallpaper swap.
+    if chosen == last and len(pool) > 1:
+        offset = 1 + seed % (len(pool) - 1)
+        chosen = pool[(pool.index(chosen) + offset) % len(pool)]
+    return chosen
+
+
+def wall_is_current(wall: str) -> bool:
+    try:
+        active = CURRENT_WALL.read_text().strip()
+        return not active or Path(active).resolve() == Path(wall).resolve()
+    except OSError:
+        return True
+
+
+def apply_scheme(wall: str, scheme: str) -> None:
+    """Child process: re-check the wallpaper, then apply the chosen scheme."""
+    if not wall_is_current(wall):
+        return
+    subprocess.run(
+        ["caelestia", "scheme", "set", "-n", scheme, "-m", "dark"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, "CAELESTIA_AUTO_SCHEME": "1"},
+    )
+
+
+def main() -> None:
+    wall = os.getenv("WALLPAPER_PATH", "")
+    thumb = os.getenv("THUMBNAIL_PATH", "")
+    image = Path(wall) if wall and Path(wall).is_file() else Path(thumb)
+    if not wall or not image.is_file():
+        return
+
+    # Ignore stale hooks from rapid wallpaper switching.
+    if not wall_is_current(wall):
+        return
+
+    cached = known_scheme(wall)
+    if cached:
+        scheme = cached
+        hue = coherence = mean_sat = None
+    else:
+        hue, coherence, mean_sat = dominant_hue(image)
+        scheme = match_scheme(wall, (hue, coherence, mean_sat))
+
+    # Applying the theme is the slow part. Let the wallpaper command return
+    # immediately; the shell already previews the matched colours instantly.
+    subprocess.Popen(
+        [str(Path(__file__).resolve()), "--apply", wall, scheme],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env={**os.environ, "CAELESTIA_AUTO_SCHEME": "1"},
+    )
+
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        hue_text = "n/a" if hue is None else f"{hue:.0f}"
+        coherence_text = "n/a" if coherence is None else f"{coherence:.2f}"
+        sat_text = "n/a" if mean_sat is None else f"{mean_sat:.2f}"
+        with LOG.open("a") as f:
+            f.write(f"{Path(wall).name}: hue={hue_text} coherence={coherence_text} sat={sat_text} -> {scheme}\n")
+        LAST.write_text(scheme + "\n")
+    except OSError:
+        pass
+
+
+def preview(path_str: str) -> None:
+    """Write the matching scheme as JSON so the shell can preview it live."""
+    image = Path(path_str)
+    if not image.is_file():
+        return
+    scheme = known_scheme(path_str) or match_scheme(path_str)
+    entry = cached_entry(path_str) or entry_for(path_str, scheme)
+    if not entry:
+        return
+
+    payload = json.dumps({**entry, "path": str(Path(path_str).resolve())}, separators=(",", ":"))
+    out = Path.home() / ".local/state/caelestia/preview-scheme.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(payload)
+    print(payload)  # keep stdout useful for manual checks too
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 3 and sys.argv[1] == "--apply":
+        apply_scheme(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) > 2 and sys.argv[1] == "--preview":
+        preview(sys.argv[2])
+    else:
+        main()

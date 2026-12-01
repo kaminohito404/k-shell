@@ -1,0 +1,12 @@
+{
+  "background": {
+    "liveWallpaperEnabled": true,
+    "liveWallpaperSource": "",
+    "liveWallpaperAutoColor": true,
+    "liveWallpaperColorInterval": 5000,
+    "liveWallpaperVolume": 0.0,
+    "liveWallpaperLoop": true,
+    "liveWallpaperShuffle": false,
+    "liveWallpaperDir": "~/Pictures/LiveWallpapers"
+  }
+}
